@@ -219,7 +219,18 @@ main { flex: 1; }
 .summary-row__q { color: var(--muted); font-size: 0.8rem; flex: 0 1 45%; min-width: 150px; }
 .summary-row__a { font-weight: 800; flex: 1 1 45%; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .finish__actions { display: flex; flex-wrap: wrap; gap: 0.7rem; }
+.finish__actions[hidden] { display: none !important; }
 .finish__hint { color: var(--muted); font-size: 0.82rem; margin-top: 1rem; }
+
+/* ===== Auto-send status ===== */
+.auto-status {
+  display: inline-flex; align-items: center; gap: 0.4rem; margin: 0 0 1rem;
+  padding: 0.6rem 1.1rem; border-radius: 999px; font-size: 0.85rem; font-weight: 800;
+}
+.auto-status[hidden] { display: none !important; }
+.auto-status.is-sending { background: #fff4e4; color: #9a681d; }
+.auto-status.is-sent { background: #e7f6ee; color: #2f7a56; }
+.auto-status.is-error { background: #fff0f1; color: #a13b55; }
 
 /* ===== Confirm popup ===== */
 .modal-backdrop {
@@ -409,7 +420,9 @@ main { flex: 1; }
             <div class="summary__list" id="summary-list"></div>
           </div>
 
-          <div class="finish__actions">
+          <p class="auto-status is-sending" id="auto-status" hidden>⏳ Sending your answers…</p>
+
+          <div class="finish__actions" id="finish-actions">
             <button class="btn btn--primary btn--big" type="button" id="share-answers">Send answers to them 📤</button>
             <button class="btn btn--ghost btn--big" type="button" id="copy-answers">Copy my answers 💌</button>
             <button class="btn btn--ghost btn--big" type="button" id="download-answers">Save as .txt</button>
@@ -597,6 +610,7 @@ const QUESTIONS = [
    Engine — no need to edit below this line.
    ========================================================= */
 const STORAGE_KEY = "little-game-about-you-v1";
+const SUBMIT_URL = "https://formspree.io/f/xppdelbl"; // leave empty to disable auto-send
 const SKIPPED = "__skipped__";
 const $ = (selector) => document.querySelector(selector);
 
@@ -611,7 +625,9 @@ const saved = load();
 let answers = saved.answers || {};
 let index = saved.index || 0;
 let finished = Boolean(saved.finished);
+let formspreeSent = Boolean(saved.formspreeSent);
 let draft = null;
+let submittedThisRun = false;
 
 function load() {
   try {
@@ -624,7 +640,7 @@ function load() {
 
 function persist() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ answers, index, finished }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ answers, index, finished, formspreeSent }));
   } catch {
     /* private mode — the game still works for this session */
   }
@@ -688,6 +704,8 @@ function setupIntro() {
     answers = {};
     index = 0;
     finished = false;
+    formspreeSent = false;
+    submittedThisRun = false;
     persist();
     startGame();
   });
@@ -939,6 +957,58 @@ function summaryText() {
   return lines.join("\n");
 }
 
+async function sendAnswers() {
+  const status = $("#auto-status");
+  const actions = $("#finish-actions");
+  const hint = $("#copy-hint");
+
+  if (!SUBMIT_URL) return;
+  if (formspreeSent) {
+    status.hidden = false;
+    status.className = "auto-status is-sent";
+    status.textContent = "✅ Answers already sent — you're all done!";
+    actions.hidden = true;
+    hint.textContent = "Already with them. You're all done 💕";
+    return;
+  }
+  if (submittedThisRun) return;
+  submittedThisRun = true;
+
+  status.hidden = false;
+  status.className = "auto-status is-sending";
+  status.textContent = "⏳ Sending your answers…";
+
+  const vibe = vibeFor();
+  const payload = {
+    _subject: `Get To Know Her — ${vibe.title}`,
+    Vibe: `${vibe.emoji} ${vibe.title} — ${vibe.text}`,
+    Summary: summaryText()
+  };
+  QUESTIONS.forEach((question) => {
+    payload[`${question.id}: ${question.title}`] = formattedAnswer(question, answers[question.id]);
+  });
+
+  try {
+    const response = await fetch(SUBMIT_URL, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) throw new Error(`Status ${response.status}`);
+    formspreeSent = true;
+    persist();
+    status.className = "auto-status is-sent";
+    status.textContent = "✅ Answers sent — no need to do anything else!";
+    actions.hidden = true;
+    hint.textContent = "Already with them. You're all done 💕";
+  } catch (error) {
+    submittedThisRun = false;
+    status.className = "auto-status is-error";
+    status.textContent = "⚠️ Auto-send didn't work. Please tap Send answers below.";
+    hint.textContent = "Tap Send answers and pick a chat 💌";
+  }
+}
+
 function renderFinish() {
   show("finish");
   const vibe = vibeFor();
@@ -957,6 +1027,7 @@ function renderFinish() {
     row.append(make("span", "summary-row__q", question.title), make("span", "summary-row__a", formattedAnswer(question, answers[question.id])));
     list.append(row);
   });
+  sendAnswers();
 }
 
 function setupFinish() {
@@ -1011,6 +1082,8 @@ function setupFinish() {
   $("#edit-answers").addEventListener("click", () => {
     index = 0;
     finished = false;
+    formspreeSent = false;
+    submittedThisRun = false;
     draft = answers[QUESTIONS[0].id] ?? null;
     if (draft === SKIPPED) draft = null;
     persist();
@@ -1025,6 +1098,8 @@ function setupTopBar() {
       answers = {};
       index = 0;
       finished = false;
+      formspreeSent = false;
+      submittedThisRun = false;
       draft = null;
       persist();
       updateIntro();
